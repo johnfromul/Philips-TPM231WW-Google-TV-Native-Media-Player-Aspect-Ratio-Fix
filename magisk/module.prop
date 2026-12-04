@@ -1,0 +1,6 @@
+id=philips_tpm231ww_player_aspect
+name=Philips OLED909 Native Player Aspect Fix
+version=1.0.0
+versionCode=1
+author=Philips TV workspace
+description=Preserves video proportions in the Philips USB and DLNA player on tested TPM231WW .214 firmware.
