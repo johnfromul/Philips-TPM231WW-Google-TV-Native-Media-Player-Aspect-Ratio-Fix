@@ -1,4 +1,4 @@
-// This firmware's ART works with JNI without the high-level Frida Java bridge.
+// Load the original aspect helper through JNI in the ContentExplorer process.
 Java.vm.perform(function () {
     const env = Java.vm.getEnv().handle;
     const table = env.readPointer();

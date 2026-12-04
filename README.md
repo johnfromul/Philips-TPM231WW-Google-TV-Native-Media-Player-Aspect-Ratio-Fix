@@ -1,34 +1,35 @@
-# Philips TPM231WW Google TV Native Media Player Aspect Ratio Fix
+# Philips OLED909 Native Player Aspect - MKV - Fix
 
-Version 1.0.0 fixes stretched video in the Philips **Media** app (ContentExplorer) when playing files from USB or a DLNA server. **Original**, **Widescreen**, and **Fit to screen** center the entire picture and preserve its display aspect ratio. The module uses the dimensions reported by the decoder and accounts for pixel aspect ratio, crop, and rotation when the file provides usable metadata. **Fill screen** still fills the display, and Philips handles manual adjustments under **Advanced**.
+The module fixes stretched video in the Philips **Media** app (ContentExplorer) when playing files from USB or a DLNA server. **Original**, **Widescreen**, and **Fit to screen** center the entire picture and preserve its display aspect ratio. The module uses the dimensions reported by the decoder and accounts for pixel aspect ratio, crop, and rotation when the file provides usable metadata. **Fill screen** still fills the display, and Philips handles manual adjustments under **Advanced**.
 
-## What the module changes
+Version 1.1.0 also enables Dolby TrueHD passthrough for MKV files with a `.mkv` or `.mka` path. The player selects TrueHD before video and uses the same video mode when switching between AC‑3 and TrueHD. It enables the format when HDMI eARC is the media output and Android reports a compatible direct playback profile.
 
-The stock player can send a full 16:9 output rectangle for a video with a different display aspect ratio. For example, the tested 3840 × 1920 HDR10+ clip was sent to the renderer as full screen in Original, Widescreen, and Fit to screen. The module calculates a centered rectangle that fits the entire picture and updates the request before ContentExplorer sends it to MediaTek RenderService. Wider material receives bars above and below. Narrower material receives bars on the sides.
+See [Playback findings](PLAYBACK-FINDINGS.md) for the symptoms, root-cause evidence, changes and dropout diagnostics.
 
 ## Compatibility
 
 - Tested on the Philips 65OLED909 running `TPM231WW_R.201.100.228.214` (Android 14, 32-bit ARM).
-- Requires a rooted TV with Magisk. The module checks the firmware version and the SHA-256 hash of the stock ContentExplorer APK. Version 1.0.0 accepts firmware `.214` only. The compatibility check rejects `.212`, other firmware versions, and different ContentExplorer APK hashes.
-- The module uses Frida to adjust the output rectangle in the running ContentExplorer process. The installed Philips APK retains its original signature and permissions.
+- Requires a rooted TV with Magisk. The module verifies the firmware, the installed package paths, and the SHA-256 hashes of the stock Philips APKs before attaching.
+- Dolby TrueHD output requires the Philips `philips_tpm231ww_earc` module version 0.2.2 or later and a compatible eARC receiver. The aspect fix works on its own.
+- The module uses one Frida injector for the running ContentExplorer and ExoPlayerService processes. Both Philips APKs retain their original signatures and permissions.
 
 ## Installation and removal
 
-1. Copy [Philips-OLED909-Aspect-Fix-1.0.0-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.0.0/Philips-OLED909-Aspect-Fix-1.0.0-Magisk.zip) to the TV.
-2. In the Magisk app, open **Modules → Install from storage**, select the ZIP, and reboot the TV.
-3. Open **Media**, play a video, and choose **Original**, **Widescreen**, or **Fit to screen**.
+1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.0-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.0/Philips-OLED909-Aspect-MKV-Fix-1.1.0-Magisk.zip) to the TV.
+2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP uses the existing module ID `philips_tpm231ww_player_aspect` and upgrades version 1.0.0 in place.
+3. Open **Media**. Choose **Original**, **Widescreen**, or **Fit to screen** for corrected geometry. For TrueHD, select the TrueHD track in **Audio language** while the eARC receiver is active.
 
 To restore stock behavior, disable or remove the module in Magisk and reboot the TV.
 
 The following command displays the module's playback diagnostics.
 
 ```sh
-adb shell logcat -d -s PhilipsAspectFix
+adb shell logcat -d -s PhilipsAspectFix PhilipsTrueHDFix
 ```
 
 ## Verification on OLED909
 
-After installing the module and rebooting the TV, the built-in player sent a corrected 2:1 output rectangle to MediaTek RenderService for `Sample.mkv` from a DLNA server. USB tests also covered standard and anamorphic video.
+The aspect fix sent a corrected 2:1 output rectangle to MediaTek RenderService for `Sample.mkv` from a DLNA server. USB tests also covered standard and anamorphic video.
 
 | Test input | Output rectangle on a 16:9 display |
 | --- | --- |
@@ -40,28 +41,15 @@ After installing the module and rebooting the TV, the built-in player sent a cor
 
 Verification used the geometry passed to RenderService. ADB screenshots of the built-in player on this TV captured the controls and a black video area.
 
-## Troubleshooting
-
-- If the installation reports an incompatible firmware or APK, check the full firmware build under the TV's system information.
-- If a picture still stretches, confirm the module is enabled, reboot the TV if needed, and check that the built-in Media app is using one of the three corrected picture modes. The log can show the source dimensions, display aspect ratio, mode, and output rectangle before and after correction.
-- For a playback issue, include the full firmware version, the selected picture mode, whether playback used USB or DLNA, the file's reported video dimensions and aspect ratio, and the relevant `PhilipsAspectFix` log lines.
-
-## Release integrity
-
-The Magisk ZIP for v1.0.0 has this SHA-256 digest.
-
-```text
-e9e1ae406c5e893496fd4c63aac9c10c5ad556a58359e5885ca4317aa0ef3c13
-```
+Version 1.1.0 was verified after a TV reboot with a local 4:3 clip and two MKV audio clips. RenderService received a centered 4:3 rectangle. A Denon AVC‑X4700H reported `Dolby Atmos - TrueHD` for the TrueHD clip and `Dolby Audio - DD` for the AC‑3 clip.
 
 ## Building from source
 
-Build with a JDK, Python 3, Android SDK Platform 34, and Build Tools 34.0.0. Set `ANDROID_SDK_ROOT` or `ANDROID_HOME` if the SDK is outside the default macOS location. Pass the extracted official Frida injector to the packaging script.
+Build with a JDK, Python 3, Node.js with npm, Android SDK Platform 34, and Build Tools 34.0.0. Set `ANDROID_SDK_ROOT` or `ANDROID_HOME` if the SDK is outside the default macOS location. Install the locked JavaScript dependencies and pass the extracted official Frida injector to the packaging script.
 
 ```sh
-./package.sh /path/to/frida-inject-16.7.19-android-arm
+npm ci
+./package.sh /path/to/frida-inject-17.30.2-android-arm
 ```
 
-The script verifies the injector's SHA-256 digest and produces the ZIP for installation in Magisk. [Magisk Developer Guides](https://topjohnwu.github.io/Magisk/guides.html) · [Frida 16.7.19](https://github.com/frida/frida/releases/tag/16.7.19)
-
-The bundled injector is the official unmodified Frida ARM build. [Third-party notices and upstream source links](third-party/README.md)
+The script verifies the injector's SHA-256 digest and produces the ZIP for installation in Magisk. [Magisk Developer Guides](https://topjohnwu.github.io/Magisk/guides.html) · [Frida 17.30.2](https://github.com/frida/frida/releases/tag/17.30.2)
