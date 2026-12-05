@@ -15,7 +15,7 @@ See [Playback findings](PLAYBACK-FINDINGS.md) for the symptoms, root-cause evide
 
 ## Installation and removal
 
-1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.0-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.0/Philips-OLED909-Aspect-MKV-Fix-1.1.0-Magisk.zip) to the TV.
+1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.1-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.0/Philips-OLED909-Aspect-MKV-Fix-1.1.1-Magisk.zip) to the TV.
 2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP uses the existing module ID `philips_tpm231ww_player_aspect` and upgrades version 1.0.0 in place.
 3. Open **Media**. Choose **Original**, **Widescreen**, or **Fit to screen** for corrected geometry. For TrueHD, select the TrueHD track in **Audio language** while the eARC receiver is active.
 
@@ -53,3 +53,7 @@ npm ci
 ```
 
 The script verifies the injector's SHA-256 digest and produces the ZIP for installation in Magisk. [Magisk Developer Guides](https://topjohnwu.github.io/Magisk/guides.html) · [Frida 17.30.2](https://github.com/frida/frida/releases/tag/17.30.2)
+
+## DLNA TrueHD in v1.1.1
+
+The player now carries the Matroska source classification from the DLNA builder to extractor track selection. The fix was verified after reboot with DrecSoft’s Atmos sample through Philips Media and a Denon AVC-X4700H. [Method and results](PLAYBACK-FINDINGS.md#truehd-atmos-over-dlna-in-philips-media)

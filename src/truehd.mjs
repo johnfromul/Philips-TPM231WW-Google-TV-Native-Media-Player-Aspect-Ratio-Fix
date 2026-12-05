@@ -22,6 +22,9 @@ Java.perform(() => {
     const tunneling = Java.use('org.droidtv.exoplayer2.util.TunnelingManager');
     const holder = Java.use('com.google.android.exoplayer2.MediaPeriodHolder');
     const period = Java.use('com.google.android.exoplayer2.source.NativeMediaPeriod');
+    const nativeSourceBuilder = Java.use('org.droidtv.exoplayer2.source.NativeMediaSourceBuilder');
+    const nativeSourceFactory = Java.use('com.google.android.exoplayer2.source.NativeMediaSource$Factory');
+    const dlnaSource = Java.use('org.droidtv.exoplayer2.upstream.ExtractorInputDlnaSource');
     const mappingSelector = Java.use('com.google.android.exoplayer2.trackselection.MappingTrackSelector');
     const audioRenderer = Java.use('com.google.android.exoplayer2.audio.MediaCodecAudioRenderer');
 
@@ -33,7 +36,10 @@ Java.perform(() => {
         .setEncoding(encoding).setSampleRate(48000)
         .setChannelMask(AudioFormat.CHANNEL_OUT_7POINT1_SURROUND.value).build();
     const initializingPlayers = new Map();
+    const buildingDlnaMatroska = new Set();
     const supportedSelectors = Java.use('java.util.Collections').synchronizedMap(
+        Java.use('java.util.WeakHashMap').$new());
+    const dlnaMatroskaSources = Java.use('java.util.Collections').synchronizedMap(
         Java.use('java.util.WeakHashMap').$new());
     const enabled = Java.use('java.lang.Boolean').TRUE.value;
     const positionOf = Buffer.position.overload();
@@ -44,6 +50,10 @@ Java.perform(() => {
     const initialize = player.initializePlayer.overload();
     const encodings = tunneling.getPassThroughSupportedEncodingList.overload();
     const prepared = holder.handlePrepared.overload('float', 'com.google.android.exoplayer2.Timeline');
+    const buildSource = nativeSourceBuilder.buildMediaSource.overload(
+        'android.os.Handler', 'com.google.android.exoplayer2.source.MediaSourceEventListener');
+    const createFrameworkSource = nativeSourceFactory.createMediaSource.overload(
+        'com.google.android.exoplayer2.upstream.FrameworkDataSource');
     const selectTracks = period.selectTracks.overload(
         '[Lcom.google.android.exoplayer2.trackselection.TrackSelection;',
         '[Z', '[Lcom.google.android.exoplayer2.source.SampleStream;', '[Z', 'long');
@@ -89,7 +99,7 @@ Java.perform(() => {
     }
 
     function selectAudioBeforeVideo(mediaPeriod, selections, retain, streams) {
-        if (!isMatroska(mediaPeriod.uri.value)) return;
+        if (!isMatroska(mediaPeriod.uri.value) && !dlnaMatroskaSources.containsKey(mediaPeriod.listener.value)) return;
         for (let index = 0; index < selections.length; index++) {
             const selection = selections[index];
             if (selection === null || String(selection.getSelectedFormat().sampleMimeType.value) !== TRUEHD_MIME) continue;
@@ -130,6 +140,30 @@ Java.perform(() => {
     }
 
     try {
+        buildSource.implementation = function (handler, listener) {
+            const thread = Process.getCurrentThreadId();
+            if (!isMatroska(this.uri.value) || !dlnaSource.class.isInstance(this.dataSource.value)) {
+                return buildSource.call(this, handler, listener);
+            }
+            // The framework-data-source factory discards the URI before creating the period.
+            const alreadyBuilding = buildingDlnaMatroska.has(thread);
+            buildingDlnaMatroska.add(thread);
+            try {
+                return buildSource.call(this, handler, listener);
+            } finally {
+                if (!alreadyBuilding) buildingDlnaMatroska.delete(thread);
+            }
+        };
+
+        createFrameworkSource.implementation = function (source) {
+            const mediaSource = createFrameworkSource.call(this, source);
+            if (buildingDlnaMatroska.has(Process.getCurrentThreadId())) {
+                dlnaMatroskaSources.put(mediaSource, enabled);
+                Log.i(TAG, 'Retained Matroska source type for DLNA track selection');
+            }
+            return mediaSource;
+        };
+
         initialize.implementation = function () {
             if (!isMatroska(this.uri.value)) return initialize.call(this);
             const thread = Process.getCurrentThreadId();
@@ -242,6 +276,8 @@ Java.perform(() => {
         prepared.implementation = null;
         encodings.implementation = null;
         initialize.implementation = null;
+        createFrameworkSource.implementation = null;
+        buildSource.implementation = null;
         throw error;
     }
 });
