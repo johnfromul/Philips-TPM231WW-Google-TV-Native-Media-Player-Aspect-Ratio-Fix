@@ -2,6 +2,8 @@ import Java from 'frida-java-bridge';
 
 const TAG = 'PhilipsTrueHDFix';
 const TRUEHD_MIME = 'audio/true-hd';
+const DLNA_START_BUFFER_US = 6500000;
+const DLNA_REBUFFER_US = 5000000;
 
 Java.perform(() => {
     const Log = Java.use('android.util.Log');
@@ -11,10 +13,7 @@ Java.perform(() => {
     const AudioAttributes = Java.use('android.media.AudioAttributes');
     const AudioFormat = Java.use('android.media.AudioFormat');
     const AudioTrack = Java.use('android.media.AudioTrack');
-    const Buffer = Java.use('java.nio.Buffer');
     const ByteBuffer = Java.use('java.nio.ByteBuffer');
-    const ByteOrder = Java.use('java.nio.ByteOrder');
-    const sink = Java.use('com.google.android.exoplayer2.audio.DefaultAudioSink');
     const configuration = Java.use('com.google.android.exoplayer2.RendererConfiguration');
     const selectionResult = Java.use('com.google.android.exoplayer2.trackselection.TrackSelectorResult');
     const defaultSelector = Java.use('com.google.android.exoplayer2.trackselection.DefaultTrackSelector');
@@ -27,6 +26,17 @@ Java.perform(() => {
     const dlnaSource = Java.use('org.droidtv.exoplayer2.upstream.ExtractorInputDlnaSource');
     const mappingSelector = Java.use('com.google.android.exoplayer2.trackselection.MappingTrackSelector');
     const audioRenderer = Java.use('com.google.android.exoplayer2.audio.MediaCodecAudioRenderer');
+    const MediaExtractor = Java.use('android.media.MediaExtractor');
+    const frameworkDataSource = Java.use('com.google.android.exoplayer2.upstream.FrameworkDataSource$FrameworkMediaDataSource');
+    const loadControl = Java.use('com.google.android.exoplayer2.LoadControl');
+    const audioSink = Java.use('com.google.android.exoplayer2.audio.AudioSink');
+    const renderersFactory = Java.use('com.google.android.exoplayer2.DefaultRenderersFactory');
+    const dexBytes = Java.use('android.util.Base64').decode(playbackDexBase64, 0);
+    const dexLoader = Java.use('dalvik.system.InMemoryDexClassLoader').$new(
+        ByteBuffer.wrap(dexBytes), audioRenderer.class.getClassLoader());
+    const helpers = Java.ClassFactory.get(dexLoader).use('org.philips.oled909.PlaybackHooks');
+    const BooleanClass = Java.use('java.lang.Boolean');
+    const IntegerClass = Java.use('java.lang.Integer');
 
     const encoding = AudioFormat.ENCODING_DOLBY_TRUEHD.value;
     const attributes = Java.use('android.media.AudioAttributes$Builder').$new()
@@ -41,14 +51,17 @@ Java.perform(() => {
         Java.use('java.util.WeakHashMap').$new());
     const dlnaMatroskaSources = Java.use('java.util.Collections').synchronizedMap(
         Java.use('java.util.WeakHashMap').$new());
-    const enabled = Java.use('java.lang.Boolean').TRUE.value;
-    const positionOf = Buffer.position.overload();
-    const limitOf = Buffer.limit.overload();
-    const bigEndian = ByteOrder.BIG_ENDIAN.value;
-    const littleEndian = ByteOrder.LITTLE_ENDIAN.value;
-
+    const dlnaTrueHdTracks = Java.use('java.util.Collections').synchronizedMap(
+        Java.use('java.util.WeakHashMap').$new());
+    const sharedDlnaInputs = Java.use('java.util.Collections').synchronizedMap(
+        Java.use('java.util.WeakHashMap').$new());
+    const enabled = BooleanClass.TRUE.value;
     const initialize = player.initializePlayer.overload();
     const encodings = tunneling.getPassThroughSupportedEncodingList.overload();
+    const createRenderers = renderersFactory.createRenderers.overload(
+        'android.os.Handler', 'com.google.android.exoplayer2.video.VideoRendererEventListener',
+        'com.google.android.exoplayer2.audio.AudioRendererEventListener', 'com.google.android.exoplayer2.text.TextOutput',
+        'com.google.android.exoplayer2.metadata.MetadataOutput', 'com.google.android.exoplayer2.drm.DrmSessionManager');
     const prepared = holder.handlePrepared.overload('float', 'com.google.android.exoplayer2.Timeline');
     const buildSource = nativeSourceBuilder.buildMediaSource.overload(
         'android.os.Handler', 'com.google.android.exoplayer2.source.MediaSourceEventListener');
@@ -57,15 +70,15 @@ Java.perform(() => {
     const selectTracks = period.selectTracks.overload(
         '[Lcom.google.android.exoplayer2.trackselection.TrackSelection;',
         '[Z', '[Lcom.google.android.exoplayer2.source.SampleStream;', '[Z', 'long');
+    const setExtractorInput = MediaExtractor.setDataSource.overload('android.media.MediaDataSource');
+    const setExtractorFile = MediaExtractor.setDataSource.overload('android.content.Context', 'android.net.Uri', 'java.util.Map');
+    const closeExtractorInput = frameworkDataSource.close.overload();
+    const releasePeriod = period.onLoaderReleased.overload();
     const mapTracks = mappingSelector.selectTracks.overload(
         '[Lcom.google.android.exoplayer2.RendererCapabilities;',
         'com.google.android.exoplayer2.source.TrackGroupArray',
         'com.google.android.exoplayer2.source.MediaSource$MediaPeriodId',
         'com.google.android.exoplayer2.Timeline');
-    const renderAudio = audioRenderer.processOutputBuffer.overload(
-        'long', 'long', 'android.media.MediaCodec', 'java.nio.ByteBuffer', 'int', 'int',
-        'long', 'boolean', 'com.google.android.exoplayer2.Format');
-
     function supportsTrueHdOverEarc() {
         const app = ActivityThread.currentApplication();
         if (app === null) return false;
@@ -122,22 +135,137 @@ Java.perform(() => {
         }
     }
 
-    function countSamples(buffer, rate) {
-        const view = Java.cast(buffer.duplicate(), ByteBuffer);
-        view.order(bigEndian);
-        const limit = limitOf.call(view);
-        let position = positionOf.call(view);
-        let units = 0;
-        // Each access unit contains 40 samples at the base rate of its sample-rate family.
-        while (position + 8 <= limit) {
-            const size = (view.getShort(position) & 0x0fff) * 2;
-            if (size < 8 || position + size > limit) return 0;
-            units++;
-            position += size;
-        }
-        const multiplier = rate % 48000 === 0 ? rate / 48000 : rate / 44100;
-        return position === limit && [1, 2, 4].includes(multiplier) ? units * 40 * multiplier : 0;
+    function findSelectedAudio(selections) {
+        return Array.from(selections).find(selection => selection !== null &&
+            String(selection.getSelectedFormat().sampleMimeType.value).startsWith('audio/'));
     }
+
+    function changeDlnaAudioPrebuffer(mediaPeriod, selections, trueHdOnly) {
+        if (!dlnaMatroskaSources.containsKey(mediaPeriod.listener.value)) return;
+        const audio = findSelectedAudio(selections);
+        if (audio === undefined) return;
+
+        const isTrueHd = String(audio.getSelectedFormat().sampleMimeType.value) === TRUEHD_MIME;
+        if (isTrueHd !== trueHdOnly) return;
+        const previous = dlnaTrueHdTracks.get(mediaPeriod);
+        const previousId = previous === null ? null : Java.cast(previous, IntegerClass).intValue();
+        if (!isTrueHd && previousId === null) return;
+
+        const groups = mediaPeriod.tracks.value;
+        const queueIndex = groups.indexOf(audio.getTrackGroup());
+        const trackIds = mediaPeriod.sampleQueueTrackIds.value;
+        if (queueIndex < 0 || queueIndex >= trackIds.length) return;
+        const activeId = trackIds[queueIndex];
+        if (isTrueHd && (activeId === previousId || (previousId === null && !supportsTrueHdOverEarc()))) return;
+
+        const extractor = mediaPeriod.extractor.value;
+        const loader = mediaPeriod.loadable.value;
+        if (extractor === null || loader === null) return;
+
+        Java.synchronized(loader.lock.value, () => {
+            if (!isTrueHd || previousId === null) {
+                // Philips prebuffers every non-TrueHD audio track. Leave subtitle selection alone.
+                for (let index = 0; index < trackIds.length; index++) {
+                    const mime = String(groups.get(index).getFormat(0).sampleMimeType.value);
+                    if (!mime.startsWith('audio/') || mime === TRUEHD_MIME) continue;
+                    if (isTrueHd) extractor.unselectTrack(trackIds[index]);
+                    else extractor.selectTrack(trackIds[index]);
+                }
+            }
+            if (previousId !== null) extractor.unselectTrack(previousId);
+        });
+
+        if (isTrueHd) {
+            dlnaTrueHdTracks.put(mediaPeriod, IntegerClass.valueOf(activeId));
+            Log.i(TAG, 'Prebuffering only selected DLNA audio track=' + activeId);
+        } else {
+            dlnaTrueHdTracks.remove(mediaPeriod);
+            Log.i(TAG, 'Restored Philips DLNA audio prebuffering');
+        }
+    }
+
+    function removableMatroska(uri) {
+        return isMatroska(uri) && String(uri.getScheme()) === 'file' &&
+            /^\/storage\/(?:[\da-f]{4}-[\da-f]{4}|[\da-f-]{36})\//i.test(String(uri.getPath()));
+    }
+
+    function shouldReopenForAudioSwitch(mediaPeriod, selections, position) {
+        const dlna = dlnaMatroskaSources.containsKey(mediaPeriod.listener.value);
+        if (Number(position) <= 0 || (!dlna && !removableMatroska(mediaPeriod.uri.value))) return false;
+        const next = findSelectedAudio(selections);
+        if (next === undefined) return false;
+
+        const groups = mediaPeriod.tracks.value;
+        const enabledTracks = mediaPeriod.trackEnabledStates.value;
+        const nextIndex = groups.indexOf(next.getTrackGroup());
+        for (let index = 0; index < enabledTracks.length; index++) {
+            if (!enabledTracks[index]) continue;
+            const mime = String(groups.get(index).getFormat(0).sampleMimeType.value);
+            if (mime.startsWith('audio/')) {
+                const nextMime = String(next.getSelectedFormat().sampleMimeType.value);
+                return nextIndex >= 0 && nextIndex !== index && (dlnaTrueHdTracks.containsKey(mediaPeriod) ||
+                    ((nextMime === TRUEHD_MIME || (!dlna && mime === TRUEHD_MIME)) && supportsTrueHdOverEarc()));
+            }
+        }
+        return false;
+    }
+
+    function reopenExtractor(mediaPeriod, position) {
+        const input = mediaPeriod.nativeExtractorDataSource.value;
+        const uri = mediaPeriod.uri.value;
+        const sharedInput = input !== null && frameworkDataSource.class.isInstance(input);
+        const loader = mediaPeriod.loadable.value;
+        if (loader === null || (!sharedInput && (input !== null || !removableMatroska(uri)))) return;
+
+        const ids = mediaPeriod.sampleQueueTrackIds.value;
+        const groups = mediaPeriod.tracks.value;
+        const enabledTracks = mediaPeriod.trackEnabledStates.value;
+        const trueHdOnly = dlnaTrueHdTracks.containsKey(mediaPeriod);
+        let audioId = null;
+        const videoIds = [];
+        const otherIds = [];
+        for (let index = 0; index < ids.length; index++) {
+            const mime = String(groups.get(index).getFormat(0).sampleMimeType.value);
+            if (mime.startsWith('video/')) {
+                if (enabledTracks[index]) videoIds.push(ids[index]);
+            } else if (!mime.startsWith('audio/')) {
+                otherIds.push(ids[index]);
+            } else if (enabledTracks[index]) {
+                audioId = ids[index];
+            } else if (!trueHdOnly && mime !== TRUEHD_MIME) {
+                otherIds.push(ids[index]);
+            }
+        }
+        if (audioId === null) return;
+
+        Java.synchronized(loader.lock.value, () => {
+            const previous = mediaPeriod.extractor.value;
+            const replacement = MediaExtractor.$new();
+            // The old and new extractors share the Philips DLNA connection. The period owns it.
+            if (sharedInput) sharedDlnaInputs.put(input, enabled);
+            try {
+                if (sharedInput) setExtractorInput.call(replacement, input);
+                else setExtractorFile.call(replacement, null, uri, mediaPeriod.headers.value);
+                if (replacement.getTrackCount() !== previous.getTrackCount()) {
+                    throw new Error('Extractor track list changed');
+                }
+                replacement.selectTrack(audioId);
+                for (const id of videoIds) replacement.selectTrack(id);
+                for (const id of otherIds) replacement.selectTrack(id);
+                mediaPeriod.extractor.value = replacement;
+                // A seek on the old extractor can leave audio ahead of the requested video position.
+                const firstSample = loader.seekTo(position, true);
+                Log.i(TAG, 'Reopened ' + (sharedInput ? 'DLNA' : 'USB') + ' extractor at ' + position +
+                    ' us, first sample ' + firstSample + ' us');
+            } catch (error) {
+                mediaPeriod.extractor.value = previous;
+                replacement.release();
+                throw error;
+            }
+            previous.release();
+        });
+    }
+
 
     try {
         buildSource.implementation = function (handler, listener) {
@@ -169,7 +297,20 @@ Java.perform(() => {
             const thread = Process.getCurrentThreadId();
             initializingPlayers.set(thread, this);
             try {
-                return initialize.call(this);
+                const initialized = initialize.call(this);
+                if (supportedSelectors.containsKey(this.trackSelector.value) &&
+                        dlnaSource.class.isInstance(this.mediaDataSource.value)) {
+                    try {
+                        const engine = this.player.value.player.value.internalPlayer.value;
+                        const control = engine.loadControl.value;
+                        engine.loadControl.value = Java.cast(helpers.wrapBuffering(control, loadControl.class,
+                            DLNA_START_BUFFER_US, DLNA_REBUFFER_US), loadControl);
+                        Log.i(TAG, 'TrueHD DLNA buffer checks attached in Java');
+                    } catch (error) {
+                        Log.w(TAG, 'TrueHD DLNA buffer helper setup failed: ' + error);
+                    }
+                }
+                return initialized;
             } finally {
                 initializingPlayers.delete(thread);
             }
@@ -194,6 +335,24 @@ Java.perform(() => {
             return stock;
         };
 
+        createRenderers.implementation = function (handler, video, audio, text, metadata, drm) {
+            const renderers = createRenderers.call(this, handler, video, audio, text, metadata, drm);
+            const wrapper = initializingPlayers.get(Process.getCurrentThreadId());
+            if (wrapper === undefined || !supportedSelectors.containsKey(wrapper.trackSelector.value)) return renderers;
+
+            for (const renderer of renderers) {
+                if (!audioRenderer.class.isInstance(renderer)) continue;
+                try {
+                    if (helpers.installAudio(renderer, audioRenderer.class, audioSink.class)) {
+                        Log.i(TAG, 'TrueHD access-unit handling attached in Java');
+                    }
+                } catch (error) {
+                    Log.w(TAG, 'TrueHD audio helper setup failed: ' + error);
+                }
+            }
+            return renderers;
+        };
+
         prepared.implementation = function (speed, timeline) {
             try {
                 const selector = this.trackSelector.value;
@@ -208,12 +367,32 @@ Java.perform(() => {
         };
 
         selectTracks.implementation = function (selections, retain, streams, reset, position) {
+            let reopen = false;
             try {
+                reopen = shouldReopenForAudioSwitch(this, selections, position);
                 selectAudioBeforeVideo(this, selections, retain, streams);
+                changeDlnaAudioPrebuffer(this, selections, false);
             } catch (error) {
                 Log.w(TAG, 'TrueHD track selection failed: ' + error);
             }
-            return selectTracks.call(this, selections, retain, streams, reset, position);
+            const selectedPosition = selectTracks.call(this, selections, retain, streams, reset, position);
+            try {
+                changeDlnaAudioPrebuffer(this, selections, true);
+                if (reopen) reopenExtractor(this, position);
+            } catch (error) {
+                Log.w(TAG, 'TrueHD DLNA audio switch setup failed: ' + error);
+            }
+            return selectedPosition;
+        };
+
+        closeExtractorInput.implementation = function () {
+            if (!sharedDlnaInputs.containsKey(this)) return closeExtractorInput.call(this);
+        };
+
+        releasePeriod.implementation = function () {
+            const input = this.nativeExtractorDataSource.value;
+            if (input !== null) sharedDlnaInputs.remove(input);
+            return releasePeriod.call(this);
         };
 
         mapTracks.implementation = function (renderers, groups, periodId, timeline) {
@@ -240,37 +419,12 @@ Java.perform(() => {
             return result;
         };
 
-        let reportedSampleError = false;
-        renderAudio.implementation = function (position, realtime, codec, buffer, index, flags, pts, skip, audioFormat) {
-            let originalOrder = null;
-            try {
-                if (buffer !== null && audioFormat !== null && String(audioFormat.sampleMimeType.value) === TRUEHD_MIME) {
-                    const audioSink = Java.cast(this.audioSink.value, sink);
-                    if (audioSink.inputBuffer.value === null && buffer.hasRemaining()) {
-                        const samples = countSamples(buffer, audioFormat.sampleRate.value);
-                        if (samples > 0) audioSink.framesPerEncodedSample.value = samples;
-                        originalOrder = buffer.order();
-                        // The stock fallback scans for the sync word with a little-endian getInt.
-                        buffer.order(littleEndian);
-                    }
-                }
-            } catch (error) {
-                if (!reportedSampleError) {
-                    reportedSampleError = true;
-                    Log.w(TAG, 'TrueHD sample counting failed: ' + error);
-                }
-            }
-            try {
-                return renderAudio.call(this, position, realtime, codec, buffer, index, flags, pts, skip, audioFormat);
-            } finally {
-                if (originalOrder !== null) buffer.order(originalOrder);
-            }
-        };
-
         Log.i(TAG, 'TrueHD hooks installed');
         send(TAG + ' ready');
     } catch (error) {
-        renderAudio.implementation = null;
+        releasePeriod.implementation = null;
+        closeExtractorInput.implementation = null;
+        createRenderers.implementation = null;
         mapTracks.implementation = null;
         selectTracks.implementation = null;
         prepared.implementation = null;

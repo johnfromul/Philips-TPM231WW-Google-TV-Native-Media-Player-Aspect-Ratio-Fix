@@ -4,7 +4,13 @@ The module fixes stretched video in the Philips **Media** app (ContentExplorer) 
 
 Version 1.1.0 also enables Dolby TrueHD passthrough for MKV files with a `.mkv` or `.mka` path. The player selects TrueHD before video and uses the same video mode when switching between AC‑3 and TrueHD. It enables the format when HDMI eARC is the media output and Android reports a compatible direct playback profile.
 
-See [Playback findings](PLAYBACK-FINDINGS.md) for the symptoms, root-cause evidence, changes and dropout diagnostics.
+Version 1.1.3 corrects unwanted jumps in playback position when changing audio tracks involving TrueHD over DLNA. It opens a fresh Matroska extractor at the current playback position. Changing tracks can briefly buffer while the player decodes from a preceding video keyframe.
+
+Version 1.1.4 moves per-buffer TrueHD sample counting and DLNA buffering checks into Java inside the playback service. Frida sets up the hooks when the player is created. The continuously running playback path uses the Java helpers.
+
+Version 1.1.5 extends the TrueHD track-switch position fix to Matroska files played from USB. The player reopens the file at the current position when switching tracks.
+
+See [Playback findings](PLAYBACK-FINDINGS.md) for the failure mechanisms, changes, and hardware results.
 
 ## Compatibility
 
@@ -15,8 +21,8 @@ See [Playback findings](PLAYBACK-FINDINGS.md) for the symptoms, root-cause evide
 
 ## Installation and removal
 
-1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.1-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.0/Philips-OLED909-Aspect-MKV-Fix-1.1.1-Magisk.zip) to the TV.
-2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP uses the existing module ID `philips_tpm231ww_player_aspect` and upgrades version 1.0.0 in place.
+1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.5-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.5/Philips-OLED909-Aspect-MKV-Fix-1.1.5-Magisk.zip) to the TV.
+2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP upgrades the existing module `philips_tpm231ww_player_aspect` in place.
 3. Open **Media**. Choose **Original**, **Widescreen**, or **Fit to screen** for corrected geometry. For TrueHD, select the TrueHD track in **Audio language** while the eARC receiver is active.
 
 To restore stock behavior, disable or remove the module in Magisk and reboot the TV.
@@ -53,7 +59,3 @@ npm ci
 ```
 
 The script verifies the injector's SHA-256 digest and produces the ZIP for installation in Magisk. [Magisk Developer Guides](https://topjohnwu.github.io/Magisk/guides.html) · [Frida 17.30.2](https://github.com/frida/frida/releases/tag/17.30.2)
-
-## DLNA TrueHD in v1.1.1
-
-The player now carries the Matroska source classification from the DLNA builder to extractor track selection. The fix was verified after reboot with DrecSoft’s Atmos sample through Philips Media and a Denon AVC-X4700H. [Method and results](PLAYBACK-FINDINGS.md#truehd-atmos-over-dlna-in-philips-media)

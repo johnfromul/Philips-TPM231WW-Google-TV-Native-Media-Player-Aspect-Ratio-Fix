@@ -22,20 +22,22 @@ mkdir -p "$work/classes" "$work/dex" "$work/zip/bin"
 javac --release 8 -classpath "$android_jar" -d "$work/classes" "$source_dir"/src/*.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 34 --lib "$android_jar" --output "$work/dex" "$work/classes.jar"
-python3 - "$work/dex/classes.dex" "$source_dir/src/inject.js" "$work/aspect.mjs" <<'PY'
+python3 - "$work/dex/classes.dex" "$source_dir/src" "$work" <<'PY'
 from base64 import b64encode
 from pathlib import Path
 import sys
 
-dex, source, output = map(Path, sys.argv[1:])
+dex, source_dir, work_dir = map(Path, sys.argv[1:])
 encoded = b64encode(dex.read_bytes()).decode("ascii")
-output.write_text("import Java from 'frida-java-bridge';\n"
-                  + f"const dexBase64 = '{encoded}';\n" + source.read_text())
+(work_dir / "aspect.mjs").write_text("import Java from 'frida-java-bridge';\n"
+    + f"const dexBase64 = '{encoded}';\n" + (source_dir / "inject.js").read_text())
+(work_dir / "truehd.mjs").write_text(f"const playbackDexBase64 = '{encoded}';\n"
+    + (source_dir / "truehd.mjs").read_text())
 PY
 
 "$esbuild" "$work/aspect.mjs" --bundle --platform=browser --format=iife --target=es2020 \
     --outfile="$work/zip/inject.js"
-"$esbuild" "$source_dir/src/truehd.mjs" --bundle --platform=browser --format=iife --target=es2020 \
+"$esbuild" "$work/truehd.mjs" --bundle --platform=browser --format=iife --target=es2020 \
     --outfile="$work/zip/truehd.js"
 node --check "$work/zip/inject.js"
 node --check "$work/zip/truehd.js"
