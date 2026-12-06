@@ -8,7 +8,7 @@ Version 1.1.3 corrects unwanted jumps in playback position when changing audio t
 
 Version 1.1.4 moves per-buffer TrueHD sample counting and DLNA buffering checks into Java inside the playback service. Frida sets up the hooks when the player is created. The continuously running playback path uses the Java helpers.
 
-Version 1.1.5 extends the TrueHD track-switch position fix to Matroska files played from USB. The player reopens the file at the current position when switching tracks.
+Version 1.1.9 restores playback from the first frame on USB and DLNA. For USB TrueHD it reads ahead asynchronously and extracts only enabled subtitle tracks. See [playback findings](PLAYBACK-FINDINGS.md#startup-and-usb-throughput-in-v119) for implementation details and test results.
 
 See [Playback findings](PLAYBACK-FINDINGS.md) for the failure mechanisms, changes, and hardware results.
 
@@ -21,7 +21,7 @@ See [Playback findings](PLAYBACK-FINDINGS.md) for the failure mechanisms, change
 
 ## Installation and removal
 
-1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.5-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.5/Philips-OLED909-Aspect-MKV-Fix-1.1.5-Magisk.zip) to the TV.
+1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.9-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.9/Philips-OLED909-Aspect-MKV-Fix-1.1.9-Magisk.zip) to the TV.
 2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP upgrades the existing module `philips_tpm231ww_player_aspect` in place.
 3. Open **Media**. Choose **Original**, **Widescreen**, or **Fit to screen** for corrected geometry. For TrueHD, select the TrueHD track in **Audio language** while the eARC receiver is active.
 

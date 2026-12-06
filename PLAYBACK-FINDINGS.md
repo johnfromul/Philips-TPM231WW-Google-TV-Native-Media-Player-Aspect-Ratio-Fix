@@ -79,3 +79,17 @@ Since v1.1.3 for DLNA and v1.1.5 for USB, an applicable track change involving T
 | DLNA | German TrueHD to English TrueHD | 33.238 s | 32.840 s |
 
 The Denon confirmed DD+ Atmos and TrueHD Atmos from both sources. All six switches started audio within 400 ms before the requested position. Switching can still buffer while the player decodes from a preceding video keyframe. A separate full USB replay on v1.1.4 finished with seven short buffering pauses of approximately 1.2 to 1.8 seconds and no sustained stall.
+
+## Startup and USB throughput in v1.1.9
+
+On the HEVC/TrueHD Matroska sample, the previous extractor initially supplied a video packet at 209 ms. The first keyframe at zero was missing from the period output and the decoder started at the next keyframe, 5.839 s. A seek to zero on the same extractor did not recover the frame. After first track selection, the module now opens a fresh extractor for playback from zero, selects video before audio on the replacement and resets the loader. Midstream audio switches retain their existing track order.
+
+The USB logs showed queued audio lead shrinking before the stalls. Version 1.1.9 keeps the 6.5 s startup and 5 s rebuffer media targets. It allows additional USB TrueHD loading below a 22 s target while allocator usage is below 88 MiB. The native primary-track limit is restored when switching away from TrueHD. The removable-file reader keeps two 1 MiB blocks and loads the next block on a worker thread while the parser consumes the current block. A seek changes the next requested block and the standard file input is available if the buffered input cannot be opened.
+
+While USB TrueHD is selected, the replacement extractor reads enabled subtitle tracks. Changes to subtitle selection are applied under the loader lock. The earlier 18 s startup reserve and experimental semaphore modification were dropped. DLNA uses its established buffer policy and shared connection.
+
+### Verification on OLED909 firmware .214
+
+With the installed module, the English TrueHD track in AtmosSample-001.mkv completed from USB and native DLNA (DMP) after reboot. Both decoded their first video frame at PTS zero. Initial buffering took 5.862 s on USB and 6.340 s on DLNA. Both reached ENDED with zero returns to BUFFERING. Denon reported Dolby Atmos over TrueHD in 286 consecutive USB polls and 302 consecutive DLNA polls. Receiver polling indicates format lock at the sampling times.
+
+An earlier cold USB run showed a 4.136 s interruption around media time 116 s while an ADB file transfer overlapped the run. The contribution of the transfer is unknown. The same installed build completed a repeat without the transfer or extra tracing and without rebuffering. The test exercised automatic subtitle track activation. Visible subtitle rendering and manual switching were outside that test.

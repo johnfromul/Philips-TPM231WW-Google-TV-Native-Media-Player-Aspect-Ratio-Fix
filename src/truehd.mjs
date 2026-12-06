@@ -2,8 +2,9 @@ import Java from 'frida-java-bridge';
 
 const TAG = 'PhilipsTrueHDFix';
 const TRUEHD_MIME = 'audio/true-hd';
-const DLNA_START_BUFFER_US = 6500000;
-const DLNA_REBUFFER_US = 5000000;
+const USB_READ_AHEAD_US = 22000000;
+const START_BUFFER_US = 6500000;
+const REBUFFER_US = 5000000;
 
 Java.perform(() => {
     const Log = Java.use('android.util.Log');
@@ -51,8 +52,11 @@ Java.perform(() => {
         Java.use('java.util.WeakHashMap').$new());
     const dlnaMatroskaSources = Java.use('java.util.Collections').synchronizedMap(
         Java.use('java.util.WeakHashMap').$new());
-    const dlnaTrueHdTracks = Java.use('java.util.Collections').synchronizedMap(
+    const activeTrueHdTracks = Java.use('java.util.Collections').synchronizedMap(
         Java.use('java.util.WeakHashMap').$new());
+    const originalUsbLimits = Java.use('java.util.Collections').synchronizedMap(
+        Java.use('java.util.WeakHashMap').$new());
+    const LongClass = Java.use('java.lang.Long');
     const sharedDlnaInputs = Java.use('java.util.Collections').synchronizedMap(
         Java.use('java.util.WeakHashMap').$new());
     const enabled = BooleanClass.TRUE.value;
@@ -140,14 +144,14 @@ Java.perform(() => {
             String(selection.getSelectedFormat().sampleMimeType.value).startsWith('audio/'));
     }
 
-    function changeDlnaAudioPrebuffer(mediaPeriod, selections, trueHdOnly) {
-        if (!dlnaMatroskaSources.containsKey(mediaPeriod.listener.value)) return;
+    function changeAudioPrebuffer(mediaPeriod, selections, trueHdOnly) {
+        if (!dlnaMatroskaSources.containsKey(mediaPeriod.listener.value) && !removableMatroska(mediaPeriod.uri.value)) return;
         const audio = findSelectedAudio(selections);
         if (audio === undefined) return;
 
         const isTrueHd = String(audio.getSelectedFormat().sampleMimeType.value) === TRUEHD_MIME;
         if (isTrueHd !== trueHdOnly) return;
-        const previous = dlnaTrueHdTracks.get(mediaPeriod);
+        const previous = activeTrueHdTracks.get(mediaPeriod);
         const previousId = previous === null ? null : Java.cast(previous, IntegerClass).intValue();
         if (!isTrueHd && previousId === null) return;
 
@@ -163,6 +167,18 @@ Java.perform(() => {
         if (extractor === null || loader === null) return;
 
         Java.synchronized(loader.lock.value, () => {
+            if (removableMatroska(mediaPeriod.uri.value)) {
+                const limit = loader.MAX_BUFFER_TIME_US_FOR_PRIMARY_TRACK;
+                const saved = originalUsbLimits.get(loader);
+                if (isTrueHd && saved === null) {
+                    originalUsbLimits.put(loader, LongClass.valueOf.overload('long').call(LongClass, limit.value));
+                    limit.value = Math.max(Number(limit.value), USB_READ_AHEAD_US);
+                    Log.i(TAG, 'USB TrueHD read ahead us=' + limit.value);
+                } else if (!isTrueHd && saved !== null) {
+                    limit.value = Java.cast(saved, LongClass).longValue();
+                    originalUsbLimits.remove(loader);
+                }
+            }
             if (!isTrueHd || previousId === null) {
                 // Philips prebuffers every non-TrueHD audio track. Leave subtitle selection alone.
                 for (let index = 0; index < trackIds.length; index++) {
@@ -176,11 +192,11 @@ Java.perform(() => {
         });
 
         if (isTrueHd) {
-            dlnaTrueHdTracks.put(mediaPeriod, IntegerClass.valueOf(activeId));
-            Log.i(TAG, 'Prebuffering only selected DLNA audio track=' + activeId);
+            activeTrueHdTracks.put(mediaPeriod, IntegerClass.valueOf(activeId));
+            Log.i(TAG, 'Prebuffering only selected audio track=' + activeId);
         } else {
-            dlnaTrueHdTracks.remove(mediaPeriod);
-            Log.i(TAG, 'Restored Philips DLNA audio prebuffering');
+            activeTrueHdTracks.remove(mediaPeriod);
+            Log.i(TAG, 'Restored Philips audio prebuffering');
         }
     }
 
@@ -203,14 +219,32 @@ Java.perform(() => {
             const mime = String(groups.get(index).getFormat(0).sampleMimeType.value);
             if (mime.startsWith('audio/')) {
                 const nextMime = String(next.getSelectedFormat().sampleMimeType.value);
-                return nextIndex >= 0 && nextIndex !== index && (dlnaTrueHdTracks.containsKey(mediaPeriod) ||
+                return nextIndex >= 0 && nextIndex !== index && (activeTrueHdTracks.containsKey(mediaPeriod) ||
                     ((nextMime === TRUEHD_MIME || (!dlna && mime === TRUEHD_MIME)) && supportsTrueHdOverEarc()));
             }
         }
         return false;
     }
 
-    function reopenExtractor(mediaPeriod, position) {
+    function updateUsbSubtitles(period, previous) {
+        const loader = period.loadable.value;
+        const extractor = period.extractor.value;
+        const ids = period.sampleQueueTrackIds.value;
+        const groups = period.tracks.value;
+        const active = period.trackEnabledStates.value;
+        Java.synchronized(loader.lock.value, () => {
+            for (let i = 0; i < ids.length; i++) {
+                if (previous[i] === active[i]) continue;
+                const mime = String(groups.get(i).getFormat(0).sampleMimeType.value);
+                if (!mime.startsWith('text/')) continue;
+                if (active[i]) extractor.selectTrack(ids[i]);
+                else extractor.unselectTrack(ids[i]);
+                Log.i(TAG, 'USB subtitle track=' + ids[i] + ' enabled=' + active[i]);
+            }
+        });
+    }
+
+    function reopenExtractor(mediaPeriod, position, starting) {
         const input = mediaPeriod.nativeExtractorDataSource.value;
         const uri = mediaPeriod.uri.value;
         const sharedInput = input !== null && frameworkDataSource.class.isInstance(input);
@@ -220,7 +254,7 @@ Java.perform(() => {
         const ids = mediaPeriod.sampleQueueTrackIds.value;
         const groups = mediaPeriod.tracks.value;
         const enabledTracks = mediaPeriod.trackEnabledStates.value;
-        const trueHdOnly = dlnaTrueHdTracks.containsKey(mediaPeriod);
+        const trueHdOnly = activeTrueHdTracks.containsKey(mediaPeriod);
         let audioId = null;
         const videoIds = [];
         const otherIds = [];
@@ -229,7 +263,9 @@ Java.perform(() => {
             if (mime.startsWith('video/')) {
                 if (enabledTracks[index]) videoIds.push(ids[index]);
             } else if (!mime.startsWith('audio/')) {
-                otherIds.push(ids[index]);
+                if (sharedInput || !trueHdOnly || !mime.startsWith('text/') || enabledTracks[index]) {
+                    otherIds.push(ids[index]);
+                }
             } else if (enabledTracks[index]) {
                 audioId = ids[index];
             } else if (!trueHdOnly && mime !== TRUEHD_MIME) {
@@ -245,12 +281,26 @@ Java.perform(() => {
             if (sharedInput) sharedDlnaInputs.put(input, enabled);
             try {
                 if (sharedInput) setExtractorInput.call(replacement, input);
-                else setExtractorFile.call(replacement, null, uri, mediaPeriod.headers.value);
+                else {
+                    let file = null;
+                    try {
+                        file = helpers.openUsbFile(String(uri.getPath()));
+                        setExtractorInput.call(replacement, file);
+                        Log.i(TAG, 'Buffered USB input attached');
+                    } catch (error) {
+                        if (file !== null) file.close();
+                        Log.w(TAG, 'Using standard USB input: ' + error);
+                        setExtractorFile.call(replacement, null, uri, mediaPeriod.headers.value);
+                    }
+                }
                 if (replacement.getTrackCount() !== previous.getTrackCount()) {
                     throw new Error('Extractor track list changed');
                 }
-                replacement.selectTrack(audioId);
+                // At startup the existing extractor can omit the first video sync sample.
+                // Keep the established audio-first order for mid-stream switches.
+                if (!starting) replacement.selectTrack(audioId);
                 for (const id of videoIds) replacement.selectTrack(id);
+                if (starting) replacement.selectTrack(audioId);
                 for (const id of otherIds) replacement.selectTrack(id);
                 mediaPeriod.extractor.value = replacement;
                 // A seek on the old extractor can leave audio ahead of the requested video position.
@@ -299,15 +349,15 @@ Java.perform(() => {
             try {
                 const initialized = initialize.call(this);
                 if (supportedSelectors.containsKey(this.trackSelector.value) &&
-                        dlnaSource.class.isInstance(this.mediaDataSource.value)) {
+                        (removableMatroska(this.uri.value) || dlnaSource.class.isInstance(this.mediaDataSource.value))) {
                     try {
                         const engine = this.player.value.player.value.internalPlayer.value;
                         const control = engine.loadControl.value;
                         engine.loadControl.value = Java.cast(helpers.wrapBuffering(control, loadControl.class,
-                            DLNA_START_BUFFER_US, DLNA_REBUFFER_US), loadControl);
-                        Log.i(TAG, 'TrueHD DLNA buffer checks attached in Java');
+                            START_BUFFER_US, REBUFFER_US, removableMatroska(this.uri.value) ? USB_READ_AHEAD_US : 0), loadControl);
+                        Log.i(TAG, 'TrueHD buffer checks attached in Java');
                     } catch (error) {
-                        Log.w(TAG, 'TrueHD DLNA buffer helper setup failed: ' + error);
+                        Log.w(TAG, 'TrueHD buffer helper setup failed: ' + error);
                     }
                 }
                 return initialized;
@@ -367,20 +417,32 @@ Java.perform(() => {
         };
 
         selectTracks.implementation = function (selections, retain, streams, reset, position) {
+            let previousTracks = null;
+            let starting = false;
             let reopen = false;
             try {
+                if (removableMatroska(this.uri.value) && activeTrueHdTracks.containsKey(this)) {
+                    previousTracks = Array.from(this.trackEnabledStates.value);
+                }
                 reopen = shouldReopenForAudioSwitch(this, selections, position);
                 selectAudioBeforeVideo(this, selections, retain, streams);
-                changeDlnaAudioPrebuffer(this, selections, false);
+                changeAudioPrebuffer(this, selections, false);
+                if (Number(position) === 0 && !this.seenFirstTrackSelection.value &&
+                        (removableMatroska(this.uri.value) || dlnaMatroskaSources.containsKey(this.listener.value))) {
+                    const audio = findSelectedAudio(selections);
+                    starting = audio !== undefined && String(audio.getSelectedFormat().sampleMimeType.value) === TRUEHD_MIME &&
+                        supportsTrueHdOverEarc();
+                }
             } catch (error) {
                 Log.w(TAG, 'TrueHD track selection failed: ' + error);
             }
             const selectedPosition = selectTracks.call(this, selections, retain, streams, reset, position);
             try {
-                changeDlnaAudioPrebuffer(this, selections, true);
-                if (reopen) reopenExtractor(this, position);
+                changeAudioPrebuffer(this, selections, true);
+                if (starting || reopen) reopenExtractor(this, position, starting);
+                else if (previousTracks !== null) updateUsbSubtitles(this, previousTracks);
             } catch (error) {
-                Log.w(TAG, 'TrueHD DLNA audio switch setup failed: ' + error);
+                Log.w(TAG, 'TrueHD extractor setup failed: ' + error);
             }
             return selectedPosition;
         };
