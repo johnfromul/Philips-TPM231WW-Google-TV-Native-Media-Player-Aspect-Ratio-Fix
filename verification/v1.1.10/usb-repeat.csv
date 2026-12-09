@@ -1,0 +1,41 @@
+seconds,source,event
+-2.585,Denon sample,Dolby Atmos
+0.0,TV,USB bundled Matroska reader
+0.007,TV,player state 2
+0.062,TV,TrueHD selection id=4 language=eng requestedUs=0 mime=audio/true-hd bundled=true
+0.256,TV,"handleBuffer: presentationTimeUs=0 ,startMediaTimeState change from NOT_SET to IN_SYNC"
+0.48,TV,"stream=4 mode=Unscaled video=3840x1608 dar=2.388059701492537 out_region=0.0,0.0,1.0,1.0 -> 0.0,0.12777777777777777,1.0,0.8722222222222222"
+0.595,TV,showHDR10+Toast
+1.047,Denon sample,PCM ZERO
+1.62,TV,player state 3
+1.646,TV,player state 3
+1.664,TV,selectTrack called to set audio track index = 0
+1.804,TV,TrueHD selection id=4 language=eng requestedUs=0 mime=audio/true-hd bundled=true
+1.844,TV,TrueHD selection id=4 language=eng requestedUs=0 mime=audio/true-hd bundled=true
+2.152,TV,"handleBuffer: presentationTimeUs=0 ,startMediaTimeState change from NOT_SET to IN_SYNC"
+2.563,Denon sample,Unknown
+2.629,TV,MAT writer attached to the active Philips carrier
+6.117,Denon sample,Dolby Atmos - TrueHD
+47.574,TV,selectTrack called to set audio track index = 1
+47.607,TV,TrueHD selection id=2 language=ger requestedUs=45317403 mime=audio/true-hd bundled=true
+47.625,TV,Closed MAT writer: bursts=2240 parser_skips=72
+47.627,TV,philips_earc_mat: closed frames=2232 late=0 underruns=0 relocks=0 header_changes=0
+47.981,TV,"handleBuffer: presentationTimeUs=45307000 ,startMediaTimeState change from NOT_SET to IN_SYNC"
+48.163,Denon sample,Dolby Atmos
+48.182,TV,MAT writer attached to the active Philips carrier
+51.981,Denon sample,Dolby Atmos - TrueHD
+103.839,TV,selectTrack called to set audio track index = 3
+103.863,TV,TrueHD selection id=4 language=eng requestedUs=100835818 mime=audio/true-hd bundled=true
+103.902,TV,Closed MAT writer: bursts=2765 parser_skips=17610
+103.905,TV,philips_earc_mat: closed frames=2757 late=0 underruns=0 relocks=0 header_changes=0
+104.203,TV,"handleBuffer: presentationTimeUs=100827000 ,startMediaTimeState change from NOT_SET to IN_SYNC"
+104.387,TV,MAT writer attached to the active Philips carrier
+104.546,Denon sample,Dolby Atmos
+106.246,Denon sample,Dolby Atmos - TrueHD
+112.188,Denon sample,no reading
+113.463,Denon sample,Dolby Atmos - TrueHD
+146.562,TV,player state 4
+146.59,TV,Closed MAT writer: bursts=2081 parser_skips=32926
+146.593,TV,philips_earc_mat: closed frames=2081 late=0 underruns=0 relocks=0 header_changes=0
+146.616,TV,player state 1
+147.258,Denon sample,Dolby Atmos

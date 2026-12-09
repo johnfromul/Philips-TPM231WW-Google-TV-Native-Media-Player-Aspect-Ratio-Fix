@@ -93,3 +93,67 @@ While USB TrueHD is selected, the replacement extractor reads enabled subtitle t
 With the installed module, the English TrueHD track in AtmosSample-001.mkv completed from USB and native DLNA (DMP) after reboot. Both decoded their first video frame at PTS zero. Initial buffering took 5.862 s on USB and 6.340 s on DLNA. Both reached ENDED with zero returns to BUFFERING. Denon reported Dolby Atmos over TrueHD in 286 consecutive USB polls and 302 consecutive DLNA polls. Receiver polling indicates format lock at the sampling times.
 
 An earlier cold USB run showed a 4.136 s interruption around media time 116 s while an ADB file transfer overlapped the run. The contribution of the transfer is unknown. The same installed build completed a repeat without the transfer or extra tracing and without rebuffering. The test exercised automatic subtitle track activation. Visible subtitle rendering and manual switching were outside that test.
+
+## Faster TrueHD switching in v1.1.10
+
+### Why language changes took several seconds
+
+Earlier versions reopened the MediaTek Matroska extractor to avoid large position jumps when switching TrueHD tracks. The new extractor could start well before the requested position. On DLNA, the network log showed repeated reads near the end of the file followed by a return to the playback region. In one switch at 100.68 seconds, the first sample came from 91.22 seconds. Rebuilding the queues took much longer than changing the audio output itself.
+
+On the reference file the previous DLNA path issued 14 HTTP Range requests, including eight during the two changes. The player also entered BUFFERING again near 2:08 for 5.007 seconds. The exact internal trigger of that later pause remains uncertain. The eARC driver reported no underruns in that interval.
+
+### What changed in the player
+
+Philips already ships a second Matroska reader inside its ExoPlayer service. For eligible files the module now selects that reader when building the media source. It keeps the player, track menu, renderers, event listener and external subtitle handling in Philips Media. The reader can switch languages without the forced MediaTek reopen. No remux, extra player installation or media copy is needed.
+
+* **USB detection.** Android StorageManager has priority. If it cannot resolve the volume, a restricted fallback accepts common public volume identifiers under `/storage`, including 16-digit hexadecimal IDs. Internal emulated storage, traversal components and explicitly non-removable volumes are excluded.
+* **USB read-ahead.** On the original buffered path, interleaved reads across a 1 MiB boundary could evict the previous block and disrupt forward read-ahead. Keeping one extra block costs 1 MiB per open buffered file. In a development comparison, backward misses fell from 488 to 81 and cumulative read waits from 11.784 to 1.838 seconds over roughly 448 MB. Those are totals across reads. Wall-clock startup and switch times are measured separately.
+* **DLNA reads.** A Java adapter exposes the existing Philips DMP connection to the bundled reader. Each cursor uses a 64 KiB window and supports seeks, short reads and end-of-file handling. Philips retains ownership of the connection when ExoPlayer closes a cursor to read the index. The module leaves the NAS configuration and eARC driver unchanged.
+* **Original extractor.** The module retains the earlier position recovery path for other layouts. It also handles a different TrueHD language selected at position zero without forcing an extra reopen for an unchanged initial selection.
+
+### Selection criteria and limitations
+
+The fast path requires direct TrueHD playback, one recognized AVC or HEVC video track, at least two TrueHD tracks and recognized additional tracks. Single-TrueHD files can still use the previous playback fixes. The aspect correction remains independent.
+
+USB uses the formats reported by Android and skips explicitly signalled Dolby Vision. DLNA requires a known file length and a readable Tracks element in the initial probe of up to 64 KiB. The caller waits up to 1.5 seconds. The probe recognizes the sample's HDR10-compatible Dolby Vision profile 8.1 mapping and default zlib PGS layout. An unsupported or inconclusive probe leaves the original path selected. A later playback failure does not automatically switch readers.
+
+Check logcat for `USB bundled Matroska reader` or `DLNA bundled Matroska reader using Philips DMP connection` and `bundled=true` on selection. If a particular file regresses, record the source, track layout, selected language and playback position. Reinstall v1.1.9 and reboot for comparison.
+
+### Post-reboot verification
+
+The release ZIP was installed through Magisk on a Philips 65OLED909 running firmware .214. After reboot, all 14 installed runtime files matched the archive. Philips Media played the same MKV from USB and DLNA with eARC module 0.2.2 and a Denon AVC-X4700H. Both runs in the table reached the end without returning to buffering, including the previous pause near 2:08. The driver recorded zero underruns, late frames, relocks and header changes across 7,070 USB and 7,073 DLNA MAT frames in these two runs. The Denon identified Dolby Atmos over TrueHD on both languages. The TV logged HDR10+ and the corrected 3840 × 1608 picture geometry.
+
+**USB startup caveat.** An additional run after an interrupted playback session recorded 14 empty MAT output slots during startup, before the first explicit TrueHD reading. Both switches in that run worked. The normal repeat below had no such event. The cause of the transient remains open. The test drive also needed a USB power cycle to mount after the TV reboot.
+
+| Source | TrueHD change | Earlier UI to MAT | v1.1.10 UI to MAT | v1.1.10 Denon indication |
+|---|---|---:|---:|---:|
+| USB | English → German | 4.802 s | **0.608 s** | ~4.4 s |
+| USB | German → English | 10.595 s | **0.548 s** | ~2.4 s |
+| DLNA | English → German | 6.534 s | **0.617 s** | ~2.2 s |
+| DLNA | German → English | 16.335 s | **0.574 s** | ~2.3 s |
+
+The earlier measurements used development builds with the MediaTek reader (USB test1 and DLNA test2). All switch times start at the Philips UI selection callback. MAT measures when the TV resumed writing to the eARC output. The last column measures the first subsequent Denon status sample explicitly reporting Dolby Atmos over TrueHD. The receiver was muted, so these are format and timing checks. Audible continuity remains unverified.
+
+The DLNA run reached READY 3.396 seconds after the first logged HTTP Range request, compared with 6.507 seconds in the earlier run. All three new Range requests occurred during startup. Neither language change generated another Range request. The first new audio timestamps were about 10 and 7 ms before the requested positions. These offsets describe the selected samples only.
+
+The driver counters cover late frames, underruns, relocks and header changes. The HAL also logs a separate nonzero `parser_skips` value. It counts bytes skipped while finding TrueHD synchronization and cannot be interpreted as a count of audible dropouts.
+
+### Repeating the test
+
+1. Install the release ZIP in Magisk, reboot and confirm version 1.1.10. Enable eARC and select TV Audio on the receiver.
+2. Use the same MKV on a mounted USB drive and a DLNA server serving the original file. The reference clip is 3840 × 1608 HEVC with German and English TrueHD and E-AC3 tracks. It is not distributed here.
+3. In Philips Media start from the beginning on English TrueHD. Select German near 45 seconds and English again near 101 seconds. Let the clip finish, watching especially around 2:08.
+4. Capture `adb logcat -v epoch -b main -b system` from before opening the file. Compare the UI selection, TrueHD selection, first audio timestamp, MAT attachment and player states with the receiver indication. State 2 means buffering, 3 means ready and 4 means ended. Record any audible interruption separately.
+5. For the source checks run `node --test tests/*.test.mjs`, `sh tests/usb-cache.sh` and `sh tests/dlna-reader.sh`. They exercise selection, volume recognition, cache boundaries, seeks, header rejection and end-of-file handling.
+
+The filtered [USB repeat timeline](verification/v1.1.10/usb-repeat.csv), [USB restart timeline](verification/v1.1.10/usb.csv) and [DLNA timeline](verification/v1.1.10/dlna.csv) use seconds relative to the first listed TV event in each run. Negative times cover the receiver before playback. Only changes in sampled receiver responses are shown. The TV clock was aligned to the recording computer using the midpoint of the shortest of five ADB clock queries. Receiver timing is approximate and includes polling latency.
+
+### USB startup observation
+
+The first USB recording lost its ADB connection. Playback continued on the TV, and that incomplete recording was excluded. After force-stopping the app and starting the clip again, the MAT queue ran empty on 14 output slots during initial acquisition. The counter reached 14 about 1.4 seconds after the writer attached, before the receiver first explicitly identified TrueHD in that run. Audio HAL write timeouts overlapped the event. The timing alone does not identify the cause or establish whether anything was audible.
+
+Both language changes in that run completed in 0.591 and 0.634 seconds respectively. The player did not return to BUFFERING. The separate USB repeat in the table started after normal playback completion. Keep the startup observation in mind when comparing results, especially after interrupting playback.
+
+The 16 GB test drive also needed a USB port power cycle before Android mounted it after reboot. The new mount ID fallback only classifies volumes already visible to Android. It cannot recover an undetected device. No controller reset or power cycle is included in the module.
+
+This release targets **TPM231WW_R.201.100.228.214**. TrueHD requires the separate Philips eARC module 0.2.2 or later and compatible equipment. The aspect correction works independently. Other layouts, including single-TrueHD files, retain the earlier playback path when the new reader is ineligible. Firmware .212, Dolby Vision output, subtitle rendering and the reported Yamaha RX-A3080 audio issue are outside this verification.

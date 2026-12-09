@@ -23,13 +23,16 @@ public final class PlaybackHooks {
         return new BufferedFile(path);
     }
 
-    // Read the next block concurrently with Matroska parsing. Only two blocks
-    // are retained, and a seek replaces the prediction with the requested block.
+    // Read the next block concurrently with Matroska parsing. Keep the previous
+    // block too. Interleaved audio/video requests frequently cross a boundary
+    // backwards. Serve those hits without disturbing forward prefetch.
     private static final class BufferedFile extends MediaDataSource {
         private static final int BLOCK = 1024 * 1024;
         private final RandomAccessFile file;
         private final long size;
         private final ExecutorService reader = Executors.newSingleThreadExecutor();
+        private byte[] previous = new byte[BLOCK];
+        private long previousStart = -1;
         private byte[] current = new byte[BLOCK];
         private byte[] next = new byte[BLOCK];
         private long start = -1;
@@ -63,7 +66,9 @@ public final class PlaybackHooks {
             } catch (ExecutionException e) {
                 throw new IOException(e.getCause());
             }
-            byte[] old = current;
+            byte[] old = previous;
+            previous = current;
+            previousStart = start;
             current = next;
             next = old;
             start = block;
@@ -78,10 +83,11 @@ public final class PlaybackHooks {
             int length = (int) Math.min(requested, size - position);
             int copied = 0;
             while (copied < length) {
-                load(position);
-                int index = (int) (position - start);
+                boolean behind = position - position % BLOCK == previousStart;
+                if (!behind) load(position);
+                int index = (int) (position - (behind ? previousStart : start));
                 int count = Math.min(length - copied, BLOCK - index);
-                System.arraycopy(current, index, target, offset + copied, count);
+                System.arraycopy(behind ? previous : current, index, target, offset + copied, count);
                 copied += count;
                 position += count;
             }

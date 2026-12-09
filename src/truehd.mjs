@@ -1,4 +1,5 @@
 import Java from 'frida-java-bridge';
+import { classifyVolume } from './removable-volume.mjs';
 
 const TAG = 'PhilipsTrueHDFix';
 const TRUEHD_MIME = 'audio/true-hd';
@@ -200,16 +201,36 @@ Java.perform(() => {
         }
     }
 
+    const volumeDecisions = new Map();
     function removableMatroska(uri) {
-        return isMatroska(uri) && String(uri.getScheme()) === 'file' &&
-            /^\/storage\/(?:[\da-f]{4}-[\da-f]{4}|[\da-f-]{36})\//i.test(String(uri.getPath()));
+        if (!isMatroska(uri) || String(uri.getScheme()) !== 'file') return false;
+        const path = String(uri.getPath());
+        if (volumeDecisions.has(path)) return volumeDecisions.get(path);
+        const result = classifyVolume(path, () => {
+            const app = ActivityThread.currentApplication();
+            if (app === null) return null;
+            const storage = Java.cast(app.getSystemService('storage'), Java.use('android.os.storage.StorageManager'));
+            return storage.getStorageVolume.overload('java.io.File').call(storage, Java.use('java.io.File').$new(path));
+        });
+        volumeDecisions.set(path, result.removable);
+        Log.i(TAG, 'MKV removable=' + result.removable + ' via ' + result.source);
+        return result.removable;
     }
 
     function shouldReopenForAudioSwitch(mediaPeriod, selections, position) {
         const dlna = dlnaMatroskaSources.containsKey(mediaPeriod.listener.value);
-        if (Number(position) <= 0 || (!dlna && !removableMatroska(mediaPeriod.uri.value))) return false;
+        if (Number(position) < 0 || (!dlna && !removableMatroska(mediaPeriod.uri.value))) return false;
         const next = findSelectedAudio(selections);
         if (next === undefined) return false;
+        // Philips applies the preferred language after the first frame. At zero
+        // the extractor can already be several seconds ahead of the playhead.
+        if (Number(position) === 0) {
+            const previous = activeTrueHdTracks.get(mediaPeriod);
+            if (previous === null || String(next.getSelectedFormat().sampleMimeType.value) !== TRUEHD_MIME) return false;
+            const index = mediaPeriod.tracks.value.indexOf(next.getTrackGroup());
+            return index >= 0 && mediaPeriod.sampleQueueTrackIds.value[index] !==
+                Java.cast(previous, IntegerClass).intValue();
+        }
 
         const groups = mediaPeriod.tracks.value;
         const enabledTracks = mediaPeriod.trackEnabledStates.value;
@@ -317,11 +338,77 @@ Java.perform(() => {
     }
 
 
+    // Limit the alternative reader to local files with multiple TrueHD tracks.
+    // Unknown formats and explicitly signalled Dolby Vision stay on Philips' path.
+    function supportsBundledReader(formats) {
+        let video = 0;
+        let trueHd = 0;
+        for (const {mime, dolbyVision} of formats) {
+            if (dolbyVision) return false;
+            if (mime === 'video/hevc' || mime === 'video/avc') video++;
+            else if (mime === TRUEHD_MIME) trueHd++;
+            else if (!['audio/ac3', 'audio/eac3', 'audio/mp4a-latm', 'audio/vnd.dts',
+                'audio/vnd.dts.hd', 'text/srt', 'text/pgs', 'application/pgs',
+                'application/x-subrip', 'text/x-ssa'].includes(mime)) return false;
+        }
+        return video === 1 && trueHd >= 2;
+    }
+
+    const dlnaReader = Java.ClassFactory.get(dexLoader).use('org.philips.oled909.DlnaReader');
+    const dataFactory = Java.use('com.google.android.exoplayer2.upstream.DataSource$Factory');
+    const bundled = Java.use('com.google.android.exoplayer2.source.ExtractorMediaSource$Factory');
+    const selectLocal = Java.use('com.google.android.exoplayer2.source.ExtractorMediaPeriod').selectTracks;
+
     try {
+        selectLocal.implementation = function (selections, retain, streams, reset, position) {
+            // Observe the bundled reader without changing its queue or seek decisions.
+            if (!isMatroska(this.uri.value)) return selectLocal.call(this, selections, retain, streams, reset, position);
+            const audio = findSelectedAudio(selections);
+            if (audio !== undefined && String(audio.getSelectedFormat().sampleMimeType.value) === TRUEHD_MIME) {
+                const f = audio.getSelectedFormat();
+                Log.i(TAG, 'TrueHD selection id=' + f.id.value + ' language=' + f.language.value +
+                    ' requestedUs=' + position + ' mime=' + f.sampleMimeType.value + ' bundled=true');
+            }
+            return selectLocal.call(this, selections, retain, streams, reset, position);
+        };
         buildSource.implementation = function (handler, listener) {
+            // Reuse the player's own data source factory, event listener and subtitle merger.
+            if (this.dataSource.value === null && removableMatroska(this.uri.value) && supportsTrueHdOverEarc()) {
+                const probe = MediaExtractor.$new();
+                try {
+                    setExtractorFile.call(probe, null, this.uri.value, null);
+                    const formats = [];
+                    for (let i = 0; i < probe.getTrackCount(); i++) {
+                        const track = probe.getTrackFormat(i);
+                        formats.push({mime: String(track.getString('mime')),
+                            dolbyVision: track.containsKey('dolby-vision-profile') ||
+                                track.containsKey('dv-profile') || track.containsKey('dovi-config')});
+                    }
+                    if (supportsBundledReader(formats)) {
+                        const source = bundled.$new(this.mediaDataSourceFactory.value).createMediaSource(this.uri.value);
+                        source.addEventListener(handler, listener);
+                        Log.i(TAG, 'USB bundled Matroska reader');
+                        return this.handleExternalSubtitle(source);
+                    }
+                } catch (error) { Log.w(TAG, 'USB reader fallback: ' + error); }
+                finally { probe.release(); }
+            }
             const thread = Process.getCurrentThreadId();
             if (!isMatroska(this.uri.value) || !dlnaSource.class.isInstance(this.dataSource.value)) {
                 return buildSource.call(this, handler, listener);
+            }
+            if (supportsTrueHdOverEarc()) {
+                try {
+                    const adapter = dlnaReader.factory(this.dataSource.value, dataFactory.class);
+                    if (adapter !== null) {
+                        const source = bundled.$new(Java.cast(adapter, dataFactory)).createMediaSource(this.uri.value);
+                        source.addEventListener(handler, listener);
+                        const merged = this.handleExternalSubtitle(source);
+                        Log.i(TAG, 'DLNA bundled Matroska reader using Philips DMP connection');
+                        return merged;
+                    }
+                    Log.i(TAG, 'DLNA header outside supported layouts or probe timed out');
+                } catch (error) { Log.w(TAG, 'DLNA reader fallback: ' + error); }
             }
             // The framework-data-source factory discards the URI before creating the period.
             const alreadyBuilding = buildingDlnaMatroska.has(thread);
@@ -343,6 +430,7 @@ Java.perform(() => {
         };
 
         initialize.implementation = function () {
+            volumeDecisions.clear();
             if (!isMatroska(this.uri.value)) return initialize.call(this);
             const thread = Process.getCurrentThreadId();
             initializingPlayers.set(thread, this);
@@ -438,8 +526,19 @@ Java.perform(() => {
             }
             const selectedPosition = selectTracks.call(this, selections, retain, streams, reset, position);
             try {
+                const audio = findSelectedAudio(selections);
+                if (audio !== undefined && String(audio.getSelectedFormat().sampleMimeType.value) === TRUEHD_MIME) {
+                    const format = audio.getSelectedFormat();
+                    Log.i(TAG, 'TrueHD selection id=' + format.id.value + ' language=' + format.language.value +
+                        ' requestedUs=' + position + ' selectedUs=' + selectedPosition +
+                        ' starting=' + starting + ' reopen=' + reopen);
+                }
+            } catch (error) {
+                Log.w(TAG, 'TrueHD selection diagnostics unavailable: ' + error);
+            }
+            try {
                 changeAudioPrebuffer(this, selections, true);
-                if (starting || reopen) reopenExtractor(this, position, starting);
+                if (starting || reopen) reopenExtractor(this, position, Number(position) === 0);
                 else if (previousTracks !== null) updateUsbSubtitles(this, previousTracks);
             } catch (error) {
                 Log.w(TAG, 'TrueHD extractor setup failed: ' + error);
@@ -484,6 +583,7 @@ Java.perform(() => {
         Log.i(TAG, 'TrueHD hooks installed');
         send(TAG + ' ready');
     } catch (error) {
+        selectLocal.implementation = null;
         releasePeriod.implementation = null;
         closeExtractorInput.implementation = null;
         createRenderers.implementation = null;

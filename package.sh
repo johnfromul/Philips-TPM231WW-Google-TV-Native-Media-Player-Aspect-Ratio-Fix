@@ -19,6 +19,7 @@ expected_sha=7b26a46fa67b45c0358f5ac2eaf68ad16ac24df40a357d4fe41975f43e52d3d6
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 mkdir -p "$work/classes" "$work/dex" "$work/zip/bin"
+cp "$source_dir/src/removable-volume.mjs" "$work/"
 javac --release 8 -classpath "$android_jar" -d "$work/classes" "$source_dir"/src/*.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 34 --lib "$android_jar" --output "$work/dex" "$work/classes.jar"

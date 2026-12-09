@@ -2,15 +2,28 @@
 
 The module fixes stretched video in the Philips **Media** app (ContentExplorer) when playing files from USB or a DLNA server. **Original**, **Widescreen**, and **Fit to screen** center the entire picture and preserve its display aspect ratio. The module uses the dimensions reported by the decoder and accounts for pixel aspect ratio, crop, and rotation when the file provides usable metadata. **Fill screen** still fills the display, and Philips handles manual adjustments under **Advanced**.
 
-Version 1.1.0 also enables Dolby TrueHD passthrough for MKV files with a `.mkv` or `.mka` path. The player selects TrueHD before video and uses the same video mode when switching between AC‑3 and TrueHD. It enables the format when HDMI eARC is the media output and Android reports a compatible direct playback profile.
+Version **1.1.10** speeds up TrueHD language changes in Philips Media on USB and DLNA. On compatible multi-TrueHD MKVs, the player uses the Matroska reader already included in the Philips playback service. This avoids reopening the MediaTek extractor and reading earlier parts of the movie on each switch.
 
-Version 1.1.3 corrects unwanted jumps in playback position when changing audio tracks involving TrueHD over DLNA. It opens a fresh Matroska extractor at the current playback position. Changing tracks can briefly buffer while the player decodes from a preceding video keyframe.
+The update also recognizes more removable volume IDs, keeps the previous USB read-ahead block available for backward reads, and handles a language change at the start of playback on the original extractor path.
 
-Version 1.1.4 moves per-buffer TrueHD sample counting and DLNA buffering checks into Java inside the playback service. Frida sets up the hooks when the player is created. The continuously running playback path uses the Java helpers.
+### Verification after a full TV restart
 
-Version 1.1.9 restores playback from the first frame on USB and DLNA. For USB TrueHD it reads ahead asynchronously and extracts only enabled subtitle tracks. See [playback findings](PLAYBACK-FINDINGS.md#startup-and-usb-throughput-in-v119) for implementation details and test results.
+The release ZIP was installed through Magisk on a Philips 65OLED909 running firmware .214. After reboot, all 14 installed runtime files matched the archive. Philips Media played the same MKV from USB and DLNA with eARC module 0.2.2 and a Denon AVC-X4700H. Both runs in the table reached the end without returning to buffering, including the previous pause near 2:08. The driver recorded zero underruns, late frames, relocks and header changes across 7,070 USB and 7,073 DLNA MAT frames in these two runs. The Denon identified Dolby Atmos over TrueHD on both languages. The TV logged HDR10+ and the corrected 3840 × 1608 picture geometry.
 
-See [Playback findings](PLAYBACK-FINDINGS.md) for the failure mechanisms, changes, and hardware results.
+**USB startup caveat.** An additional run after an interrupted playback session recorded 14 empty MAT output slots during startup, before the first explicit TrueHD reading. Both switches in that run worked. The normal repeat below had no such event. The cause of the transient remains open. The test drive also needed a USB power cycle to mount after the TV reboot.
+
+| Source | TrueHD change | Earlier UI to MAT | v1.1.10 UI to MAT | v1.1.10 Denon indication |
+|---|---|---:|---:|---:|
+| USB | English → German | 4.802 s | **0.608 s** | ~4.4 s |
+| USB | German → English | 10.595 s | **0.548 s** | ~2.4 s |
+| DLNA | English → German | 6.534 s | **0.617 s** | ~2.2 s |
+| DLNA | German → English | 16.335 s | **0.574 s** | ~2.3 s |
+
+The earlier measurements used development builds with the MediaTek reader (USB test1 and DLNA test2). All switch times start at the Philips UI selection callback. MAT measures when the TV resumed writing to the eARC output. The last column measures the first subsequent Denon status sample explicitly reporting Dolby Atmos over TrueHD. The receiver was muted, so these are format and timing checks. Audible continuity remains unverified.
+
+This release targets **TPM231WW_R.201.100.228.214**. TrueHD requires the separate Philips eARC module 0.2.2 or later and compatible equipment. The aspect correction works independently. Other layouts, including single-TrueHD files, retain the earlier playback path when the new reader is ineligible. Firmware .212, Dolby Vision output, subtitle rendering and the reported Yamaha RX-A3080 audio issue are outside this verification.
+
+[Detailed implementation, selection rules and measurements](PLAYBACK-FINDINGS.md#faster-truehd-switching-in-v1110)
 
 ## Compatibility
 
@@ -21,9 +34,11 @@ See [Playback findings](PLAYBACK-FINDINGS.md) for the failure mechanisms, change
 
 ## Installation and removal
 
-1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.9-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.9/Philips-OLED909-Aspect-MKV-Fix-1.1.9-Magisk.zip) to the TV.
+1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.10-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.10/Philips-OLED909-Aspect-MKV-Fix-1.1.10-Magisk.zip) to the TV.
 2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP upgrades the existing module `philips_tpm231ww_player_aspect` in place.
 3. Open **Media**. Choose **Original**, **Widescreen**, or **Fit to screen** for corrected geometry. For TrueHD, select the TrueHD track in **Audio language** while the eARC receiver is active.
+
+ZIP SHA-256 is `f6208b46e0e3d09e4af29697c0ae1e047f5ce8e68f44a2e83dee6e15ea11c41d`.
 
 To restore stock behavior, disable or remove the module in Magisk and reboot the TV.
 
@@ -55,6 +70,9 @@ Build with a JDK, Python 3, Node.js with npm, Android SDK Platform 34, and Build
 
 ```sh
 npm ci
+node --test tests/*.test.mjs
+sh tests/usb-cache.sh
+sh tests/dlna-reader.sh
 ./package.sh /path/to/frida-inject-17.30.2-android-arm
 ```
 
