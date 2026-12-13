@@ -145,6 +145,57 @@ public final class PlaybackHooks {
         private boolean trueHd;
         private int sampleRate;
 
+        private Object tracker, lastPoller;
+        private Field pollerField, stateField, intervalField, initField;
+        private long lastInit;
+        private int previous = -1;
+        private boolean unavailable, shortened;
+
+        // ExoPlayer normally waits ten seconds after a missed initial timestamp.
+        // Only change the retry cadence. Keep all stock timestamp validation.
+        private void observeClock() {
+            if (unavailable) return;
+            try {
+                if (tracker == null) {
+                    tracker = declared(delegate.getClass(), "audioTrackPositionTracker").get(delegate);
+                    pollerField = declared(tracker.getClass(), "audioTimestampPoller");
+                }
+                Object poller = pollerField.get(tracker);
+                if (poller == null) return;
+                if (stateField == null) {
+                    stateField = declared(poller.getClass(), "state");
+                    intervalField = declared(poller.getClass(), "sampleIntervalUs");
+                    initField = declared(poller.getClass(), "initializeSystemTimeUs");
+                }
+                long init = initField.getLong(poller);
+                if (poller != lastPoller || init != lastInit) {
+                    previous = -1;
+                    shortened = false;
+                    lastPoller = poller;
+                    lastInit = init;
+                }
+                long age = System.nanoTime()/1000 - init;
+                int state = stateField.getInt(poller);
+                long interval = intervalField.getLong(poller);
+                if (state != previous) {
+                    android.util.Log.i("PhilipsSync", "state="+state+" ageUs="+age+" intervalUs="+interval);
+                    previous = state;
+                }
+                if (state != 2 && state != 3) { shortened = false; return; }
+                if (age >= 0 && age < 4000000L && interval == 10000000L) {
+                    intervalField.setLong(poller, 50000L);
+                    shortened = true;
+                } else if (age >= 4000000L && shortened) {
+                    if (interval == 50000L) intervalField.setLong(poller, 10000000L);
+                    shortened = false;
+                    android.util.Log.i("PhilipsSync", "normal polling restored state="+state);
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                unavailable = true;
+                android.util.Log.w("PhilipsSync", "Using original timestamp polling", e);
+            }
+        }
+
         Audio(Object delegate) throws ReflectiveOperationException {
             this.delegate = delegate;
             this.inputBuffer = declared(delegate.getClass(), "inputBuffer");
@@ -161,6 +212,7 @@ public final class PlaybackHooks {
                 sampleRate = (int) args[2];
                 return result;
             }
+            if (trueHd && name.equals("getCurrentPositionUs")) observeClock();
             if (!trueHd || !name.equals("handleBuffer") || inputBuffer.get(delegate) != null) {
                 return call(method, delegate, args);
             }

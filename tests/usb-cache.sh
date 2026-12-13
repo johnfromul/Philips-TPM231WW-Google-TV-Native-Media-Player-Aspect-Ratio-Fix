@@ -12,5 +12,12 @@ public abstract class MediaDataSource implements java.io.Closeable {
 }
 JAVA
 echo 'package android.media; public class AudioFormat { public static final int ENCODING_DOLBY_TRUEHD=14; }' > "$tmp/AudioFormat.java"
+cat > "$tmp/Log.java" <<'JAVA'
+package android.util;
+public final class Log {
+    public static int i(String tag, String message) { return 0; }
+    public static int w(String tag, String message, Throwable cause) { return 0; }
+}
+JAVA
 javac --release 8 -d "$tmp" "$tmp"/*.java src/PlaybackHooks.java tests/UsbCacheTest.java
 java -cp "$tmp" org.philips.oled909.UsbCacheTest

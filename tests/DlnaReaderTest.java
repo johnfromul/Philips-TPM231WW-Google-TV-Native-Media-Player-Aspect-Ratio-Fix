@@ -55,7 +55,13 @@ public class DlnaReaderTest {
         byte[] h=mkv(8,"A_TRUEHD");
         for(int i=0;i<h.length;i++) assert !new DlnaReader.Header(h).supported(i);
         assert !new DlnaReader.Header(mkv(5,"A_TRUEHD")).supported(h.length);
-        assert !new DlnaReader.Header(mkv(8,"A_EAC3")).supported(h.length-2);
+        for (String codec : new String[]{"A_AC3", "A_EAC3"}) {
+            byte[] mixed = mkv(8, codec);
+            assert new DlnaReader.Header(mixed).supported(mixed.length);
+            assert !new DlnaReader.Header(mixed).supported(mixed.length - 1);
+        }
+        byte[] other = mkv(8, "A_AAC");
+        assert !new DlnaReader.Header(other).supported(other.length);
         Source s=new Source();
         assert DlnaReader.factory(s,Factory.class)==null;
         for(int i=0;i<s.data.length;i++) s.data[i]=(byte)(i*19);

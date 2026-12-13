@@ -116,6 +116,7 @@ public final class DlnaReader {
 
         boolean tracks(int end) {
             int video = 0, trueHd = 0;
+            boolean hasDolbyDigital = false;
             while (pos < end) {
                 long id = vint(true,end), length = vint(false,end);
                 if (length > end-pos) return false;
@@ -146,14 +147,15 @@ public final class DlnaReader {
                     switch (codec) {
                         case "V_MPEGH/ISO/HEVC": case "V_MPEG4/ISO/AVC": video++; break;
                         case "A_TRUEHD": trueHd++; break;
-                        case "A_AC3": case "A_EAC3": case "A_AAC": case "A_DTS":
+                        case "A_AC3": case "A_EAC3": hasDolbyDigital = true; break;
+                        case "A_AAC": case "A_DTS":
                         case "S_TEXT/UTF8": case "S_TEXT/ASS": case "S_HDMV/PGS": break;
                         default: return false;
                     }
                 }
                 pos = next;
             }
-            return video == 1 && trueHd >= 2;
+            return video == 1 && (trueHd >= 2 || (trueHd == 1 && hasDolbyDigital));
         }
     }
 

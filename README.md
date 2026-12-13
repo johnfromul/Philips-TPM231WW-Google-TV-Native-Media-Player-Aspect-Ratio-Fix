@@ -2,6 +2,14 @@
 
 The module fixes stretched video in the Philips **Media** app (ContentExplorer) when playing files from USB or a DLNA server. **Original**, **Widescreen**, and **Fit to screen** center the entire picture and preserve its display aspect ratio. The module uses the dimensions reported by the decoder and accounts for pixel aspect ratio, crop, and rotation when the file provides usable metadata. **Fill screen** still fills the display, and Philips handles manual adjustments under **Advanced**.
 
+Version **1.1.11** fixes a DLNA playback regression on firmware **.214**. In *Deadpool 2*, Philips Media could repeatedly buffer, show only occasional video frames and exit while the default Czech Dolby Digital track was selected. The file also contained one English TrueHD/Atmos track. With the eARC module enabled, the previous reader-selection rule missed this layout.
+
+Philips Media now uses its bundled Matroska reader for compatible DLNA files containing one TrueHD track alongside AC‑3 or E‑AC‑3. The existing multiple-TrueHD rule still applies. On an OLED909 with a Denon AVC-X4700H, *Deadpool 2* passed its previous stopping point and switched from Czech Dolby Digital to English TrueHD/Atmos and back in one session. The owner also reported successful DLNA playback across approximately 15 films.
+
+[Reader selection, test results and audio-switch timing](PLAYBACK-FINDINGS.md#mixed-dolby-audio-tracks-over-dlna-in-v1111)
+
+## Previous release v1.1.10
+
 Version **1.1.10** speeds up TrueHD language changes in Philips Media on USB and DLNA. On compatible multi-TrueHD MKVs, the player uses the Matroska reader already included in the Philips playback service. This avoids reopening the MediaTek extractor and reading earlier parts of the movie on each switch.
 
 The update also recognizes more removable volume IDs, keeps the previous USB read-ahead block available for backward reads, and handles a language change at the start of playback on the original extractor path.
@@ -21,7 +29,7 @@ The release ZIP was installed through Magisk on a Philips 65OLED909 running firm
 
 The earlier measurements used development builds with the MediaTek reader (USB test1 and DLNA test2). All switch times start at the Philips UI selection callback. MAT measures when the TV resumed writing to the eARC output. The last column measures the first subsequent Denon status sample explicitly reporting Dolby Atmos over TrueHD. The receiver was muted, so these are format and timing checks. Audible continuity remains unverified.
 
-This release targets **TPM231WW_R.201.100.228.214**. TrueHD requires the separate Philips eARC module 0.2.2 or later and compatible equipment. The aspect correction works independently. Other layouts, including single-TrueHD files, retain the earlier playback path when the new reader is ineligible. Firmware .212, Dolby Vision output, subtitle rendering and the reported Yamaha RX-A3080 audio issue are outside this verification.
+Version 1.1.10 targets **TPM231WW_R.201.100.228.214**. TrueHD requires the separate Philips eARC module 0.2.2 or later and compatible equipment. The aspect correction works independently. In v1.1.10, other layouts, including single-TrueHD files, retained the earlier playback path when the new reader is ineligible. Firmware .212, Dolby Vision output, subtitle rendering and the reported Yamaha RX-A3080 audio issue are outside this verification.
 
 [Detailed implementation, selection rules and measurements](PLAYBACK-FINDINGS.md#faster-truehd-switching-in-v1110)
 
@@ -34,11 +42,11 @@ This release targets **TPM231WW_R.201.100.228.214**. TrueHD requires the separat
 
 ## Installation and removal
 
-1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.10-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.10/Philips-OLED909-Aspect-MKV-Fix-1.1.10-Magisk.zip) to the TV.
+1. Copy [Philips-OLED909-Aspect-MKV-Fix-1.1.11-Magisk.zip](https://github.com/johnfromul/Philips-TPM231WW-Google-TV-Native-Media-Player-Aspect-Ratio-Fix/releases/download/v1.1.11/Philips-OLED909-Aspect-MKV-Fix-1.1.11-Magisk.zip) to the TV.
 2. In Magisk, open **Modules → Install from storage**, select the ZIP, and reboot. The ZIP upgrades the existing module `philips_tpm231ww_player_aspect` in place.
 3. Open **Media**. Choose **Original**, **Widescreen**, or **Fit to screen** for corrected geometry. For TrueHD, select the TrueHD track in **Audio language** while the eARC receiver is active.
 
-ZIP SHA-256 is `f6208b46e0e3d09e4af29697c0ae1e047f5ce8e68f44a2e83dee6e15ea11c41d`.
+ZIP SHA-256 is `5175222f356378b446836508323c69b2e4ed32199bbcd412c8132cc9bab4a7ce`.
 
 To restore stock behavior, disable or remove the module in Magisk and reboot the TV.
 

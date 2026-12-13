@@ -1,5 +1,33 @@
 # Philips native player findings on TPM231WW .214
 
+## Mixed Dolby audio tracks over DLNA in v1.1.11
+
+On the full *Deadpool 2* MKV from a DLNA server, the owner could play the default Czech AC‑3 track with the companion eARC module disabled. Selecting English TrueHD stalled the player. Switching back to Czech restored playback. With the eARC module enabled, even the Czech track could repeatedly buffer and stop. In the failing session the player reported completion around 1:24 of a 2:13:59 film.
+
+### Why the selected reader mattered
+
+The AR/MKV module enables its TrueHD playback hooks when the companion eARC module is active. The DLNA header probe previously required two TrueHD tracks before selecting the ExoPlayer Matroska reader bundled with the Philips playback service. This file has one HEVC video track, Czech AC‑3, English TrueHD/Atmos, English AC‑3 and subtitles. The old probe rejected its header and left the file on the MediaTek extractor. The failing trace showed repeated reads near the end of the file during early playback. The trace did not identify which track requested those reads.
+
+Version 1.1.11 checks the codec IDs in the Matroska Tracks element at open time. The existing checks for one AVC or HEVC video track and supported track features still apply. The audio rule accepts either two or more TrueHD tracks, or exactly one TrueHD track with at least one AC‑3 or E‑AC‑3 track. A single TrueHD track alone and a file containing only DD+/Atmos both stay on the previous path. Atmos metadata is not used to select the reader. The new rule applies to DLNA. The USB reader keeps its existing eligibility rules.
+
+When the probe succeeds, the bundled reader reads through the Philips DMP connection and handles both audio formats in the same playback session. The old and new probes were checked against the first 64 KiB of the same file. Only the new probe accepted it. The on-device log then confirmed both DMP mode and the bundled reader. The companion eARC module ran the same version throughout verification.
+
+This release also carries forward the tested TrueHD startup clock adjustment. During the first four seconds after poller initialization, the playback hook shortens a ten-second audio timestamp polling interval to 50 ms in the supported polling states and then restores the normal cadence. ExoPlayer still validates each timestamp.
+
+### Verification on OLED909 and Denon AVC-X4700H
+
+The full film was served over DLNA to Philips Media on firmware .214 with eARC module 0.2.2-214-test9. The on-device candidate was AR/MKV 1.1.11-214-test2. All 14 payload files in the release ZIP match that candidate byte for byte. Only Magisk release metadata changed.
+
+| Film position | Philips Media | Denon input status |
+| --- | --- | --- |
+| Start through the previous failure near 1:24 | Czech AC‑3 5.1. The owner confirmed smooth video and audible sound. | Dolby Digital |
+| About 1:34 | Switched to English TrueHD 7.1. The owner confirmed smooth video. | Dolby Atmos over TrueHD in 27 consecutive readings |
+| About 2:03 through 3:23 | Switched back to Czech AC‑3 5.1. Playback continued. | Dolby Digital in 78 consecutive readings after reacquisition |
+
+The player logged no further buffering after startup during the 3:23 observation. At the end of the English segment the eARC driver reported 1,472 MAT frames, zero underruns and zero relocks. The owner heard one brief interruption, probably during the switch back to Czech. The first explicit Dolby Digital reading came about 4.5 seconds after track selection. Receiver polling cannot measure the audible gap itself.
+
+The owner subsequently tried approximately 15 films over DLNA and reported successful playback for all of them. In *Ad Astra* the owner cycled through every audio track and reported smooth video and successful audio changes. Per-title parser selection and receiver formats were measured only for *Deadpool 2* in this release test.
+
 ## Incorrect display aspect ratio
 
 On a Philips 65OLED909, ContentExplorer could send a full-screen output rectangle for material whose display aspect ratio did not match the panel. This was visible with some HDR10 MKVs and with 4:3 material in Widescreen. The picture could stretch even when a fit mode was selected.
